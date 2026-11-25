@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Setting {
+  id            Int       @id @default(1)
+  dayStart      String    @default("16:00")
+  dayEnd        String    @default("20:30")
+  periodMinutes Int       @default(90)
+  days          Weekday[] @default([MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY])
+  updatedAt     DateTime  @updatedAt
+}
+
+model Teacher {
+  id          Int          @id @default(autoincrement())
+  name        String
+  email       String?      @unique
+  phone       String?
+  courses     Course[]
+  assignments Assignment[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Course {
+  id          Int          @id @default(autoincrement())
+  code        String
+  title       String
+  teacherId   Int
+  teacher     Teacher      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  assignments Assignment[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([teacherId, code])
+}
+
+model Assignment {
+  id          Int      @id @default(autoincrement())
+  periods     Int
+  day         Weekday?
+  startPeriod Int?
+  courseId    Int
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  teacherId   Int
+  teacher     Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([teacherId])
+}
