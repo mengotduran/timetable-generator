@@ -93,6 +93,15 @@ POST /api/assignments
 
 The timetable response contains `periods` (the time slots), `sessions` (each placed block with its day and times), `grid` (day by period, ready to render as a table) and `unplaced`.
 
+### Postman
+
+`docs/timetable gen postman/` holds a Postman collection covering every endpoint, with descriptions, test scripts and saved example responses (including error cases), plus a local environment.
+
+1. In Postman, **Import** both files from `docs/timetable gen postman/` and select the *Timetable Generator - Local* environment (set `baseUrl` if your server isn't on port 5000).
+2. Run **Auth → Register (admin)** and **Auth → Login (admin)**. The token and any new IDs are saved automatically, so the rest of the collection runs top to bottom or in the Collection Runner.
+
+From the command line: `npx newman run "docs/timetable gen postman/Timetable-Generator.postman_collection.json" -e "docs/timetable gen postman/Timetable-Generator.local.postman_environment.json"`
+
 ## Running locally
 
 Requirements: Node.js 20+ and PostgreSQL.

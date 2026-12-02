@@ -1,0 +1,2578 @@
+{
+  "info": {
+    "name": "Timetable Generator API",
+    "description": "REST API for the Timetable Generator. An admin creates teachers with their courses, assigns each course a number of consecutive periods, and the system places them automatically to build each teacher's weekly timetable.\n\n**Stack:** Node.js, Express, Prisma, PostgreSQL, JWT.\n\n## Getting started\n\n1. Start the backend (`cd backend && npm run dev`). It listens on `http://localhost:5000` by default.\n2. Set the `baseUrl` variable if your server runs elsewhere (default `http://localhost:5000/api`).\n3. Run **Auth → Register (admin)** then **Auth → Login (admin)**. The login test script saves the JWT in the `token` variable, and every other request sends it automatically as a Bearer token.\n4. Requests that create things save the new IDs (`teacherId`, `courseId`, `assignmentId`, …) in collection variables, so the folders can be run top to bottom, or all at once with the **Collection Runner**.\n\n## Authentication\n\nAll endpoints except `/health`, `/auth/register` and `/auth/login` need:\n\n```\nAuthorization: Bearer <token>\n```\n\nThe first account registered becomes `ADMIN`; later accounts are `USER`. Users can read everything; only admins can create, update or delete (marked **Admin only**).\n\n## Default teaching day\n\n16:00 to 20:30, 90-minute periods, Monday to Friday:\n\n| Period | Time |\n|---|---|\n| 1 | 16:00 - 17:30 |\n| 2 | 17:30 - 19:00 |\n| 3 | 19:00 - 20:30 |\n\n## Errors\n\nErrors return JSON `{ \"message\": \"...\" }` with these status codes:\n\n| Code | Meaning |\n|---|---|\n| 400 | Invalid input or malformed JSON |\n| 401 | Missing, invalid or expired token; wrong login |\n| 403 | Logged in but not an admin |\n| 404 | Resource or route not found |\n| 409 | Duplicate record, or no free block of periods left for the teacher |\n\nEach request has saved example responses, including error cases, captured from the running API.\n",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@school.cm",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "secret123",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "teacherId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tempTeacherId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "courseId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "courseId2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "extraCourseId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "assignmentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "assignmentId2",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "description": "Service health check. No authentication.",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Returns `{ \"status\": \"ok\" }` when the API is up."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/health",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "health"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": \"ok\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "description": "Register and log in to get a JWT. Send it on every other request as `Authorization: Bearer <token>`.\n\nThe **first account registered becomes `ADMIN`**; every later account is `USER`. Users can read everything; only admins can create, change or delete.",
+      "item": [
+        {
+          "name": "Register (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('token', pm.response.json().token); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Admin\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Create an account. Returns the user and a token.\n\n| Field | Type | Rules |\n|---|---|---|\n| name | string | required |\n| email | string | required, valid email, unique |\n| password | string | required, min 6 characters |\n\nThe first account ever registered gets role `ADMIN`. Returns `409` if the email is already registered (the test accepts this so the collection can be re-run)."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Admin\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"user\": {\n    \"id\": 1,\n    \"name\": \"Admin\",\n    \"email\": \"admin@school.cm\",\n    \"role\": \"ADMIN\",\n    \"createdAt\": \"2026-12-02T06:41:44.190Z\"\n  },\n  \"token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.<signature>\"\n}"
+            },
+            {
+              "name": "400 Validation error",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Admin\",\n  \"email\": \"not-an-email\",\n  \"password\": \"123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Please provide a valid email\"\n}"
+            },
+            {
+              "name": "409 Email already registered",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Admin\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"An account with this email already exists\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Login (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('token', pm.response.json().token);",
+                  "pm.test('Returns a token', () => pm.expect(pm.response.json().token).to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Log in with email and password. The test script stores the returned token in the `token` collection variable, which every other request uses."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"user\": {\n    \"id\": 1,\n    \"name\": \"Admin\",\n    \"email\": \"admin@school.cm\",\n    \"role\": \"ADMIN\",\n    \"createdAt\": \"2026-12-02T06:41:44.190Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.190Z\"\n  },\n  \"token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.<signature>\"\n}"
+            },
+            {
+              "name": "401 Wrong password",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"wrong-password\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "login"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Invalid email or password\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Register (user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('userToken', pm.response.json().token);",
+                  "pm.test('Role is USER', () => pm.expect(pm.response.json().user.role).to.eql('USER'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Normal User\",\n  \"email\": \"user.{{$timestamp}}@school.cm\",\n  \"password\": \"secret123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Any account after the first is a `USER`: read-only access. The token is stored in `userToken` and used by the **403 Forbidden** example under *Teachers → Create teacher*."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Normal User\",\n  \"email\": \"user.{{$timestamp}}@school.cm\",\n  \"password\": \"secret123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "register"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"user\": {\n    \"id\": 2,\n    \"name\": \"Normal User\",\n    \"email\": \"user.1796193703868@school.cm\",\n    \"role\": \"USER\",\n    \"createdAt\": \"2026-12-02T06:41:44.565Z\"\n  },\n  \"token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.<signature>\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Current user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Returns the logged-in user from the token."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "me"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"user\": {\n    \"id\": 1,\n    \"name\": \"Admin\",\n    \"email\": \"admin@school.cm\",\n    \"role\": \"ADMIN\",\n    \"createdAt\": \"2026-12-02T06:41:44.190Z\"\n  }\n}"
+            },
+            {
+              "name": "401 Missing token",
+              "originalRequest": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "auth",
+                    "me"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Authentication required\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Settings",
+      "description": "The teaching day: start, end, period length and teaching days. Periods are generated from these values (default 16:00 to 20:30, 90-minute periods, Monday to Friday = 3 periods a day).",
+      "item": [
+        {
+          "name": "Get settings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has periods', () => pm.expect(pm.response.json().periods).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "settings"
+              ]
+            },
+            "description": "Returns the current settings and the list of generated `periods` with their start and end times."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "settings"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"settings\": {\n    \"id\": 1,\n    \"dayStart\": \"16:00\",\n    \"dayEnd\": \"20:30\",\n    \"periodMinutes\": 90,\n    \"days\": [\n      \"MONDAY\",\n      \"TUESDAY\",\n      \"WEDNESDAY\",\n      \"THURSDAY\",\n      \"FRIDAY\"\n    ],\n    \"updatedAt\": \"2026-12-02T06:41:44.587Z\"\n  },\n  \"periods\": [\n    {\n      \"period\": 1,\n      \"start\": \"16:00\",\n      \"end\": \"17:30\"\n    },\n    {\n      \"period\": 2,\n      \"start\": \"17:30\",\n      \"end\": \"19:00\"\n    },\n    {\n      \"period\": 3,\n      \"start\": \"19:00\",\n      \"end\": \"20:30\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update settings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns regeneration result', () => pm.expect(pm.response.json()).to.have.property('regenerated'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dayStart\": \"16:00\",\n  \"dayEnd\": \"20:30\",\n  \"periodMinutes\": 90,\n  \"days\": [\n    \"MONDAY\",\n    \"TUESDAY\",\n    \"WEDNESDAY\",\n    \"THURSDAY\",\n    \"FRIDAY\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "settings"
+              ]
+            },
+            "description": "**Admin only.** Change any of the fields; omitted fields keep their current value. Every assignment is then placed again; anything that no longer fits is listed in `regenerated.unplaced`.\n\n| Field | Type | Rules |\n|---|---|---|\n| dayStart | string | `HH:MM`, 24-hour |\n| dayEnd | string | `HH:MM`, after `dayStart` |\n| periodMinutes | integer | 15 to 300, at least one period must fit |\n| days | string[] | non-empty, values from `MONDAY` … `SUNDAY` |"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"dayStart\": \"16:00\",\n  \"dayEnd\": \"20:30\",\n  \"periodMinutes\": 90,\n  \"days\": [\n    \"MONDAY\",\n    \"TUESDAY\",\n    \"WEDNESDAY\",\n    \"THURSDAY\",\n    \"FRIDAY\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "settings"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"settings\": {\n    \"id\": 1,\n    \"dayStart\": \"16:00\",\n    \"dayEnd\": \"20:30\",\n    \"periodMinutes\": 90,\n    \"days\": [\n      \"MONDAY\",\n      \"TUESDAY\",\n      \"WEDNESDAY\",\n      \"THURSDAY\",\n      \"FRIDAY\"\n    ],\n    \"updatedAt\": \"2026-12-02T06:41:44.610Z\"\n  },\n  \"periods\": [\n    {\n      \"period\": 1,\n      \"start\": \"16:00\",\n      \"end\": \"17:30\"\n    },\n    {\n      \"period\": 2,\n      \"start\": \"17:30\",\n      \"end\": \"19:00\"\n    },\n    {\n      \"period\": 3,\n      \"start\": \"19:00\",\n      \"end\": \"20:30\"\n    }\n  ],\n  \"regenerated\": {\n    \"placed\": 0,\n    \"unplaced\": []\n  }\n}"
+            },
+            {
+              "name": "400 Day ends before it starts",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"dayStart\": \"20:00\",\n  \"dayEnd\": \"16:00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "settings"
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"The day must end after it starts\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Teachers",
+      "description": "Teachers own courses. Deleting a teacher deletes their courses and assignments.",
+      "item": [
+        {
+          "name": "Create teacher with courses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('teacherId', pm.response.json().teacher.id);",
+                  "const courses = pm.response.json().teacher.courses;",
+                  "pm.collectionVariables.set('courseId', courses.find(c => c.code === 'SEN301').id);",
+                  "pm.collectionVariables.set('courseId2', courses.find(c => c.code === 'DBS201').id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Ngu Peter\",\n  \"email\": \"ngu.{{$timestamp}}@school.cm\",\n  \"phone\": \"+237670000000\",\n  \"courses\": [\n    {\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\"\n    },\n    {\n      \"code\": \"DBS201\",\n      \"title\": \"Databases\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/teachers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers"
+              ]
+            },
+            "description": "**Admin only.** Create a teacher, optionally with their courses in the same request.\n\n| Field | Type | Rules |\n|---|---|---|\n| name | string | required |\n| email | string | optional, valid, unique |\n| phone | string | optional |\n| courses | `{ code, title }[]` | optional; codes are upper-cased and must be unique per teacher |\n\nThe test stores `teacherId`, `courseId` (first course) and `courseId2` (second course)."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Dr. Ngu Peter\",\n  \"email\": \"ngu.{{$timestamp}}@school.cm\",\n  \"phone\": \"+237670000000\",\n  \"courses\": [\n    {\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\"\n    },\n    {\n      \"code\": \"DBS201\",\n      \"title\": \"Databases\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teacher\": {\n    \"id\": 1,\n    \"name\": \"Dr. Ngu Peter\",\n    \"email\": \"ngu.1796193703872@school.cm\",\n    \"phone\": \"+237670000000\",\n    \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.632Z\",\n    \"courses\": [\n      {\n        \"id\": 2,\n        \"code\": \"DBS201\",\n        \"title\": \"Databases\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      },\n      {\n        \"id\": 1,\n        \"code\": \"SEN301\",\n        \"title\": \"Software Engineering\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "403 Not an admin",
+              "originalRequest": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{userToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Someone\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"You do not have permission to do this\"\n}"
+            },
+            {
+              "name": "400 Duplicate course code",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Dr. X\",\n  \"courses\": [\n    {\n      \"code\": \"SEN301\",\n      \"title\": \"A\"\n    },\n    {\n      \"code\": \"sen301\",\n      \"title\": \"B\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Each course code can only appear once per teacher\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create teacher (minimal)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('tempTeacherId', pm.response.json().teacher.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Mrs. Temp Teacher\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/teachers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers"
+              ]
+            },
+            "description": "**Admin only.** Only `name` is required. The test stores `tempTeacherId`, which *Delete teacher* removes."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Mrs. Temp Teacher\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teacher\": {\n    \"id\": 2,\n    \"name\": \"Mrs. Temp Teacher\",\n    \"email\": null,\n    \"phone\": null,\n    \"createdAt\": \"2026-12-02T06:41:44.656Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.656Z\",\n    \"courses\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List teachers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/teachers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers"
+              ]
+            },
+            "description": "All teachers with their courses."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teachers\": [\n    {\n      \"id\": 1,\n      \"name\": \"Dr. Ngu Peter\",\n      \"email\": \"ngu.1796193703872@school.cm\",\n      \"phone\": \"+237670000000\",\n      \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.632Z\",\n      \"courses\": [\n        {\n          \"id\": 2,\n          \"code\": \"DBS201\",\n          \"title\": \"Databases\",\n          \"teacherId\": 1,\n          \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n          \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n        },\n        {\n          \"id\": 1,\n          \"code\": \"SEN301\",\n          \"title\": \"Software Engineering\",\n          \"teacherId\": 1,\n          \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n          \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n        }\n      ]\n    },\n    {\n      \"id\": 2,\n      \"name\": \"Mrs. Temp Teacher\",\n      \"email\": null,\n      \"phone\": null,\n      \"createdAt\": \"2026-12-02T06:41:44.656Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.656Z\",\n      \"courses\": []\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Search teachers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/teachers?search=ngu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "ngu",
+                  "description": "Case-insensitive match on the teacher name"
+                }
+              ]
+            },
+            "description": "Filter teachers with `?search=`."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers?search=ngu",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers"
+                  ],
+                  "query": [
+                    {
+                      "key": "search",
+                      "value": "ngu",
+                      "description": "Case-insensitive match on the teacher name"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teachers\": [\n    {\n      \"id\": 1,\n      \"name\": \"Dr. Ngu Peter\",\n      \"email\": \"ngu.1796193703872@school.cm\",\n      \"phone\": \"+237670000000\",\n      \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.632Z\",\n      \"courses\": [\n        {\n          \"id\": 2,\n          \"code\": \"DBS201\",\n          \"title\": \"Databases\",\n          \"teacherId\": 1,\n          \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n          \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n        },\n        {\n          \"id\": 1,\n          \"code\": \"SEN301\",\n          \"title\": \"Software Engineering\",\n          \"teacherId\": 1,\n          \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n          \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/teachers/{{teacherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers",
+                "{{teacherId}}"
+              ]
+            },
+            "description": "One teacher with their courses."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{teacherId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{teacherId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teacher\": {\n    \"id\": 1,\n    \"name\": \"Dr. Ngu Peter\",\n    \"email\": \"ngu.1796193703872@school.cm\",\n    \"phone\": \"+237670000000\",\n    \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.632Z\",\n    \"courses\": [\n      {\n        \"id\": 2,\n        \"code\": \"DBS201\",\n        \"title\": \"Databases\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      },\n      {\n        \"id\": 1,\n        \"code\": \"SEN301\",\n        \"title\": \"Software Engineering\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "404 Not found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/999999",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "999999"
+                  ]
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Teacher not found\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Ngu Peter A.\",\n  \"phone\": \"+237699999999\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/teachers/{{teacherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers",
+                "{{teacherId}}"
+              ]
+            },
+            "description": "**Admin only.** Send any of `name`, `email`, `phone`. Courses are managed through the course endpoints."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Dr. Ngu Peter A.\",\n  \"phone\": \"+237699999999\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{teacherId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{teacherId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"teacher\": {\n    \"id\": 1,\n    \"name\": \"Dr. Ngu Peter A.\",\n    \"email\": \"ngu.1796193703872@school.cm\",\n    \"phone\": \"+237699999999\",\n    \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.686Z\",\n    \"courses\": [\n      {\n        \"id\": 2,\n        \"code\": \"DBS201\",\n        \"title\": \"Databases\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      },\n      {\n        \"id\": 1,\n        \"code\": \"SEN301\",\n        \"title\": \"Software Engineering\",\n        \"teacherId\": 1,\n        \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n        \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Delete teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/teachers/{{tempTeacherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers",
+                "{{tempTeacherId}}"
+              ]
+            },
+            "description": "**Admin only.** Deletes the teacher with their courses and assignments. Returns `204 No Content`."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{tempTeacherId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{tempTeacherId}}"
+                  ]
+                }
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "body": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Courses",
+      "description": "Courses belong to a teacher. Course codes are upper-cased and unique per teacher.",
+      "item": [
+        {
+          "name": "List a teacher's courses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/teachers/{{teacherId}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers",
+                "{{teacherId}}",
+                "courses"
+              ]
+            },
+            "description": "All courses of one teacher."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{teacherId}}/courses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{teacherId}}",
+                    "courses"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"courses\": [\n    {\n      \"id\": 2,\n      \"code\": \"DBS201\",\n      \"title\": \"Databases\",\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n    },\n    {\n      \"id\": 1,\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\",\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.632Z\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Add course to teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('extraCourseId', pm.response.json().course.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"NET202\",\n  \"title\": \"Networking\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/teachers/{{teacherId}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "teachers",
+                "{{teacherId}}",
+                "courses"
+              ]
+            },
+            "description": "**Admin only.** `code` and `title` are required. The test stores `extraCourseId`."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"NET202\",\n  \"title\": \"Networking\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{teacherId}}/courses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{teacherId}}",
+                    "courses"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"course\": {\n    \"id\": 3,\n    \"code\": \"NET202\",\n    \"title\": \"Networking\",\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.712Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.712Z\"\n  }\n}"
+            },
+            {
+              "name": "409 Code already used by this teacher",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"NET202\",\n  \"title\": \"Networking again\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/teachers/{{teacherId}}/courses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "teachers",
+                    "{{teacherId}}",
+                    "courses"
+                  ]
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"A record with these details already exists\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get course",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                "{{extraCourseId}}"
+              ]
+            },
+            "description": "One course with its teacher."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "courses",
+                    "{{extraCourseId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"course\": {\n    \"id\": 3,\n    \"code\": \"NET202\",\n    \"title\": \"Networking\",\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.712Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.712Z\",\n    \"teacher\": {\n      \"id\": 1,\n      \"name\": \"Dr. Ngu Peter A.\",\n      \"email\": \"ngu.1796193703872@school.cm\",\n      \"phone\": \"+237699999999\",\n      \"createdAt\": \"2026-12-02T06:41:44.632Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.686Z\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update course",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Computer Networks\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                "{{extraCourseId}}"
+              ]
+            },
+            "description": "**Admin only.** Send `code` and/or `title`."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"Computer Networks\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "courses",
+                    "{{extraCourseId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"course\": {\n    \"id\": 3,\n    \"code\": \"NET202\",\n    \"title\": \"Computer Networks\",\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.712Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.739Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Delete course",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                "{{extraCourseId}}"
+              ]
+            },
+            "description": "**Admin only.** Deletes the course and its assignments. Returns `204 No Content`."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/courses/{{extraCourseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "courses",
+                    "{{extraCourseId}}"
+                  ]
+                }
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "body": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Assignments",
+      "description": "An assignment is a course plus a number of **consecutive periods** per week. The system places it automatically: it prefers days where the course is not yet taught, then the least busy day, then the earliest time. A teacher never has two classes at once.",
+      "item": [
+        {
+          "name": "Create assignment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('assignmentId', pm.response.json().assignment.id);",
+                  "pm.test('Was placed', () => pm.expect(pm.response.json().assignment.day).to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courseId\": {{courseId}},\n  \"periods\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/assignments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments"
+              ]
+            },
+            "description": "**Admin only.** Assign a course for `periods` consecutive periods (1 up to the number of periods in a day). A 2-period assignment is one 3-hour block. The response shows where it was placed (`day`, `startPeriod`).\n\nReturns `409` if the teacher has no free block of that size left this week. The test stores `assignmentId`."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"courseId\": {{courseId}},\n  \"periods\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/assignments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignment\": {\n    \"id\": 1,\n    \"periods\": 2,\n    \"day\": \"MONDAY\",\n    \"startPeriod\": 1,\n    \"courseId\": 1,\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.769Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.769Z\",\n    \"course\": {\n      \"id\": 1,\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\"\n    }\n  }\n}"
+            },
+            {
+              "name": "400 Invalid periods",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"courseId\": {{courseId}},\n  \"periods\": 9\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/assignments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments"
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"message\": \"Periods must be a whole number from 1 to 3\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create second assignment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('assignmentId2', pm.response.json().assignment.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courseId\": {{courseId2}},\n  \"periods\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/assignments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments"
+              ]
+            },
+            "description": "**Admin only.** A one-period assignment for the teacher's second course; it lands on a different day. The test stores `assignmentId2`."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"courseId\": {{courseId2}},\n  \"periods\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/assignments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignment\": {\n    \"id\": 2,\n    \"periods\": 1,\n    \"day\": \"TUESDAY\",\n    \"startPeriod\": 1,\n    \"courseId\": 2,\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.801Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.801Z\",\n    \"course\": {\n      \"id\": 2,\n      \"code\": \"DBS201\",\n      \"title\": \"Databases\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List assignments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments"
+              ]
+            },
+            "description": "All assignments."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/assignments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignments\": [\n    {\n      \"id\": 1,\n      \"periods\": 2,\n      \"day\": \"MONDAY\",\n      \"startPeriod\": 1,\n      \"courseId\": 1,\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.769Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.769Z\",\n      \"course\": {\n        \"id\": 1,\n        \"code\": \"SEN301\",\n        \"title\": \"Software Engineering\"\n      },\n      \"teacher\": {\n        \"id\": 1,\n        \"name\": \"Dr. Ngu Peter A.\"\n      }\n    },\n    {\n      \"id\": 2,\n      \"periods\": 1,\n      \"day\": \"TUESDAY\",\n      \"startPeriod\": 1,\n      \"courseId\": 2,\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.801Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.801Z\",\n      \"course\": {\n        \"id\": 2,\n        \"code\": \"DBS201\",\n        \"title\": \"Databases\"\n      },\n      \"teacher\": {\n        \"id\": 1,\n        \"name\": \"Dr. Ngu Peter A.\"\n      }\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "List assignments for a teacher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments?teacherId={{teacherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments"
+              ],
+              "query": [
+                {
+                  "key": "teacherId",
+                  "value": "{{teacherId}}",
+                  "description": "Only this teacher"
+                }
+              ]
+            },
+            "description": "Filter with `?teacherId=`."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/assignments?teacherId={{teacherId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments"
+                  ],
+                  "query": [
+                    {
+                      "key": "teacherId",
+                      "value": "{{teacherId}}",
+                      "description": "Only this teacher"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignments\": [\n    {\n      \"id\": 1,\n      \"periods\": 2,\n      \"day\": \"MONDAY\",\n      \"startPeriod\": 1,\n      \"courseId\": 1,\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.769Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.769Z\",\n      \"course\": {\n        \"id\": 1,\n        \"code\": \"SEN301\",\n        \"title\": \"Software Engineering\"\n      },\n      \"teacher\": {\n        \"id\": 1,\n        \"name\": \"Dr. Ngu Peter A.\"\n      }\n    },\n    {\n      \"id\": 2,\n      \"periods\": 1,\n      \"day\": \"TUESDAY\",\n      \"startPeriod\": 1,\n      \"courseId\": 2,\n      \"teacherId\": 1,\n      \"createdAt\": \"2026-12-02T06:41:44.801Z\",\n      \"updatedAt\": \"2026-12-02T06:41:44.801Z\",\n      \"course\": {\n        \"id\": 2,\n        \"code\": \"DBS201\",\n        \"title\": \"Databases\"\n      },\n      \"teacher\": {\n        \"id\": 1,\n        \"name\": \"Dr. Ngu Peter A.\"\n      }\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get assignment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/{{assignmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                "{{assignmentId}}"
+              ]
+            },
+            "description": "One assignment."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/assignments/{{assignmentId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments",
+                    "{{assignmentId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignment\": {\n    \"id\": 1,\n    \"periods\": 2,\n    \"day\": \"MONDAY\",\n    \"startPeriod\": 1,\n    \"courseId\": 1,\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.769Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.769Z\",\n    \"course\": {\n      \"id\": 1,\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update assignment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periods\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/assignments/{{assignmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                "{{assignmentId}}"
+              ]
+            },
+            "description": "**Admin only.** Change `periods`; the assignment is placed again."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"periods\": 3\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/assignments/{{assignmentId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments",
+                    "{{assignmentId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"assignment\": {\n    \"id\": 1,\n    \"periods\": 3,\n    \"day\": \"MONDAY\",\n    \"startPeriod\": 1,\n    \"courseId\": 1,\n    \"teacherId\": 1,\n    \"createdAt\": \"2026-12-02T06:41:44.769Z\",\n    \"updatedAt\": \"2026-12-02T06:41:44.846Z\",\n    \"course\": {\n      \"id\": 1,\n      \"code\": \"SEN301\",\n      \"title\": \"Software Engineering\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Delete assignment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/{{assignmentId2}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                "{{assignmentId2}}"
+              ]
+            },
+            "description": "**Admin only.** Returns `204 No Content`."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/assignments/{{assignmentId2}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "assignments",
+                    "{{assignmentId2}}"
+                  ]
+                }
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "body": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Timetables",
+      "description": "Generated weekly timetables. Each contains `periods` (time slots), `sessions` (placed blocks with day and times), `grid` (day × period, ready to render as a table) and `unplaced`.",
+      "item": [
+        {
+          "name": "All timetables",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timetables",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timetables"
+              ]
+            },
+            "description": "Every teacher's timetable."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/timetables",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "timetables"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"timetables\": [\n    {\n      \"teacher\": {\n        \"id\": 1,\n        \"name\": \"Dr. Ngu Peter A.\",\n        \"email\": \"ngu.1796193703872@school.cm\"\n      },\n      \"settings\": {\n        \"dayStart\": \"16:00\",\n        \"dayEnd\": \"20:30\",\n        \"periodMinutes\": 90,\n        \"days\": [\n          \"MONDAY\",\n          \"TUESDAY\",\n          \"WEDNESDAY\",\n          \"THURSDAY\",\n          \"FRIDAY\"\n        ]\n      },\n      \"periods\": [\n        {\n          \"period\": 1,\n          \"start\": \"16:00\",\n          \"end\": \"17:30\"\n        },\n        {\n          \"period\": 2,\n          \"start\": \"17:30\",\n          \"end\": \"19:00\"\n        },\n        {\n          \"period\": 3,\n          \"start\": \"19:00\",\n          \"end\": \"20:30\"\n        }\n      ],\n      \"sessions\": [\n        {\n          \"assignmentId\": 1,\n          \"day\": \"MONDAY\",\n          \"startPeriod\": 1,\n          \"endPeriod\": 3,\n          \"periods\": 3,\n          \"start\": \"16:00\",\n          \"end\": \"20:30\",\n          \"course\": {\n            \"id\": 1,\n            \"code\": \"SEN301\",\n            \"title\": \"Software Engineering\"\n          }\n        }\n      ],\n      \"grid\": [\n        {\n          \"day\": \"MONDAY\",\n          \"slots\": [\n            {\n              \"period\": 1,\n              \"start\": \"16:00\",\n              \"end\": \"17:30\",\n              \"session\": {\n                \"assignmentId\": 1,\n                \"course\": {\n                  \"id\": 1,\n                  \"code\": \"SEN301\",\n                  \"title\": \"Software Engineering\"\n                }\n              }\n            },\n            {\n              \"period\": 2,\n              \"start\": \"17:30\",\n              \"end\": \"19:00\",\n              \"session\": {\n                \"assignmentId\": 1,\n                \"course\": {\n                  \"id\": 1,\n                  \"code\": \"SEN301\",\n                  \"title\": \"Software Engineering\"\n                }\n              }\n            },\n            {\n              \"period\": 3,\n              \"start\": \"19:00\",\n              \"end\": \"20:30\",\n              \"session\": {\n                \"assignmentId\": 1,\n                \"course\": {\n                  \"id\": 1,\n                  \"code\": \"SEN301\",\n                  \"title\": \"Software Engineering\"\n                }\n              }\n            }\n          ]\n        },\n        {\n          \"day\": \"TUESDAY\",\n          \"slots\": [\n            {\n              \"period\": 1,\n              \"start\": \"16:00\",\n              \"end\": \"17:30\",\n              \"session\": null\n            },\n            {\n              \"period\": 2,\n              \"start\": \"17:30\",\n              \"end\": \"19:00\",\n              \"session\": null\n            },\n            {\n              \"period\": 3,\n              \"start\": \"19:00\",\n              \"end\": \"20:30\",\n              \"session\": null\n            }\n          ]\n        },\n        {\n          \"day\": \"WEDNESDAY\",\n          \"slots\": [\n            {\n              \"period\": 1,\n              \"start\": \"16:00\",\n              \"end\": \"17:30\",\n              \"session\": null\n            },\n            {\n              \"period\": 2,\n              \"start\": \"17:30\",\n              \"end\": \"19:00\",\n              \"session\": null\n            },\n            {\n              \"period\": 3,\n              \"start\": \"19:00\",\n              \"end\": \"20:30\",\n              \"session\": null\n            }\n          ]\n        },\n        {\n          \"day\": \"THURSDAY\",\n          \"slots\": [\n            {\n              \"period\": 1,\n              \"start\": \"16:00\",\n              \"end\": \"17:30\",\n              \"session\": null\n            },\n            {\n              \"period\": 2,\n              \"start\": \"17:30\",\n              \"end\": \"19:00\",\n              \"session\": null\n            },\n            {\n              \"period\": 3,\n              \"start\": \"19:00\",\n              \"end\": \"20:30\",\n              \"session\": null\n            }\n          ]\n        },\n        {\n          \"day\": \"FRIDAY\",\n          \"slots\": [\n            {\n              \"period\": 1,\n              \"start\": \"16:00\",\n              \"end\": \"17:30\",\n              \"session\": null\n            },\n            {\n              \"period\": 2,\n              \"start\": \"17:30\",\n              \"end\": \"19:00\",\n              \"session\": null\n            },\n            {\n              \"period\": 3,\n              \"start\": \"19:00\",\n              \"end\": \"20:30\",\n              \"session\": null\n            }\n          ]\n        }\n      ],\n      \"unplaced\": []\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Teacher's timetable",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has a grid', () => pm.expect(pm.response.json().timetable).to.have.property('grid'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timetables/teachers/{{teacherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timetables",
+                "teachers",
+                "{{teacherId}}"
+              ]
+            },
+            "description": "One teacher's weekly timetable."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/timetables/teachers/{{teacherId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "timetables",
+                    "teachers",
+                    "{{teacherId}}"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"timetable\": {\n    \"teacher\": {\n      \"id\": 1,\n      \"name\": \"Dr. Ngu Peter A.\",\n      \"email\": \"ngu.1796193703872@school.cm\"\n    },\n    \"settings\": {\n      \"dayStart\": \"16:00\",\n      \"dayEnd\": \"20:30\",\n      \"periodMinutes\": 90,\n      \"days\": [\n        \"MONDAY\",\n        \"TUESDAY\",\n        \"WEDNESDAY\",\n        \"THURSDAY\",\n        \"FRIDAY\"\n      ]\n    },\n    \"periods\": [\n      {\n        \"period\": 1,\n        \"start\": \"16:00\",\n        \"end\": \"17:30\"\n      },\n      {\n        \"period\": 2,\n        \"start\": \"17:30\",\n        \"end\": \"19:00\"\n      },\n      {\n        \"period\": 3,\n        \"start\": \"19:00\",\n        \"end\": \"20:30\"\n      }\n    ],\n    \"sessions\": [\n      {\n        \"assignmentId\": 1,\n        \"day\": \"MONDAY\",\n        \"startPeriod\": 1,\n        \"endPeriod\": 3,\n        \"periods\": 3,\n        \"start\": \"16:00\",\n        \"end\": \"20:30\",\n        \"course\": {\n          \"id\": 1,\n          \"code\": \"SEN301\",\n          \"title\": \"Software Engineering\"\n        }\n      }\n    ],\n    \"grid\": [\n      {\n        \"day\": \"MONDAY\",\n        \"slots\": [\n          {\n            \"period\": 1,\n            \"start\": \"16:00\",\n            \"end\": \"17:30\",\n            \"session\": {\n              \"assignmentId\": 1,\n              \"course\": {\n                \"id\": 1,\n                \"code\": \"SEN301\",\n                \"title\": \"Software Engineering\"\n              }\n            }\n          },\n          {\n            \"period\": 2,\n            \"start\": \"17:30\",\n            \"end\": \"19:00\",\n            \"session\": {\n              \"assignmentId\": 1,\n              \"course\": {\n                \"id\": 1,\n                \"code\": \"SEN301\",\n                \"title\": \"Software Engineering\"\n              }\n            }\n          },\n          {\n            \"period\": 3,\n            \"start\": \"19:00\",\n            \"end\": \"20:30\",\n            \"session\": {\n              \"assignmentId\": 1,\n              \"course\": {\n                \"id\": 1,\n                \"code\": \"SEN301\",\n                \"title\": \"Software Engineering\"\n              }\n            }\n          }\n        ]\n      },\n      {\n        \"day\": \"TUESDAY\",\n        \"slots\": [\n          {\n            \"period\": 1,\n            \"start\": \"16:00\",\n            \"end\": \"17:30\",\n            \"session\": null\n          },\n          {\n            \"period\": 2,\n            \"start\": \"17:30\",\n            \"end\": \"19:00\",\n            \"session\": null\n          },\n          {\n            \"period\": 3,\n            \"start\": \"19:00\",\n            \"end\": \"20:30\",\n            \"session\": null\n          }\n        ]\n      },\n      {\n        \"day\": \"WEDNESDAY\",\n        \"slots\": [\n          {\n            \"period\": 1,\n            \"start\": \"16:00\",\n            \"end\": \"17:30\",\n            \"session\": null\n          },\n          {\n            \"period\": 2,\n            \"start\": \"17:30\",\n            \"end\": \"19:00\",\n            \"session\": null\n          },\n          {\n            \"period\": 3,\n            \"start\": \"19:00\",\n            \"end\": \"20:30\",\n            \"session\": null\n          }\n        ]\n      },\n      {\n        \"day\": \"THURSDAY\",\n        \"slots\": [\n          {\n            \"period\": 1,\n            \"start\": \"16:00\",\n            \"end\": \"17:30\",\n            \"session\": null\n          },\n          {\n            \"period\": 2,\n            \"start\": \"17:30\",\n            \"end\": \"19:00\",\n            \"session\": null\n          },\n          {\n            \"period\": 3,\n            \"start\": \"19:00\",\n            \"end\": \"20:30\",\n            \"session\": null\n          }\n        ]\n      },\n      {\n        \"day\": \"FRIDAY\",\n        \"slots\": [\n          {\n            \"period\": 1,\n            \"start\": \"16:00\",\n            \"end\": \"17:30\",\n            \"session\": null\n          },\n          {\n            \"period\": 2,\n            \"start\": \"17:30\",\n            \"end\": \"19:00\",\n            \"session\": null\n          },\n          {\n            \"period\": 3,\n            \"start\": \"19:00\",\n            \"end\": \"20:30\",\n            \"session\": null\n          }\n        ]\n      }\n    ],\n    \"unplaced\": []\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Regenerate all",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timetables/regenerate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timetables",
+                "regenerate"
+              ]
+            },
+            "description": "**Admin only.** Clears every placement and places all assignments again from scratch. Returns how many were placed and which could not be."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/timetables/regenerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "timetables",
+                    "regenerate"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"regenerated\": {\n    \"placed\": 1,\n    \"unplaced\": []\n  }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
